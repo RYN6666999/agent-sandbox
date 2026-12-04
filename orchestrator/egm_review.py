@@ -31,6 +31,7 @@ fails loudly with executor_missing -- a missing goldfish is reported,
 never faked.
 """
 
+import os
 import re
 import shutil
 import uuid
@@ -53,6 +54,13 @@ _CLAUDE_CANDIDATES = [
     Path.home() / ".local" / "bin" / "claude",
     Path("/opt/homebrew/bin/claude"),
 ]
+
+# 2026-12-04: Ryan is not using Claude right now.
+# Goldfish executor is DISABLED, not deleted, so it can be re-enabled
+# later with EGM_CLAUDE_ENABLED=1. While disabled, run_egm_review()
+# returns status "disabled" and never spawns `claude`, so no
+# `claude /login` is needed and no "Not logged in" failure is produced.
+EGM_CLAUDE_ENABLED = os.environ.get("EGM_CLAUDE_ENABLED", "0") == "1"
 
 GOLDFISH_PROMPT_TEMPLATE = """You are a fresh design reviewer with no prior context about this project. \
 You have NOT seen any earlier conversation, decisions, or project history. \
@@ -198,6 +206,17 @@ def run_egm_review(
     all_paths = [spec, *sources]
 
     lock_id = f"egm-{uuid.uuid4().hex[:12]}"
+    if not EGM_CLAUDE_ENABLED:
+        return {
+            "status": "disabled",
+            "reason": "claude_disabled: user is not using Claude (2026-12-04); goldfish executor disabled, no claude /login needed",
+            "lock_id": lock_id,
+            "reviewers_run": 0,
+            "reviewers_failed": [],
+            "findings": [],
+            "verdict": {"result": "disabled", "finding_count": 0},
+            "history": [],
+        }
     normalized = _normalize_paths([str(p) for p in all_paths], base_dir=repo_root)
     lock_baseline(
         lock_id,

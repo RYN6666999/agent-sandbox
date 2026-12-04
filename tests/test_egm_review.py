@@ -48,3 +48,10 @@ def test_reviewers_clamped():
 def test_missing_spec_rejected():
     with pytest.raises(ValueError):
         run_egm_review("tests/does-not-exist.md", [], reviewers=1)
+
+def test_review_disabled_when_claude_not_in_use():
+    # 2026-12-04: user is not using Claude; goldfish must not spawn claude.
+    result = run_egm_review("tests/egm_smoke_spec.md", ["tests/egm_smoke_greet.py"], reviewers=1)
+    assert result["status"] == "disabled"
+    assert result["reviewers_run"] == 0
+    assert result["findings"] == []

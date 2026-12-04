@@ -19,6 +19,7 @@ from pydantic import BaseModel, field_validator
 from contracts.task_spec import TaskSpec
 from align.core import parse_answers_to_spec, synthesize_task_brief, ALIGN_QUESTIONS
 from orchestrator.loop import run_verification
+from orchestrator.egm_review import run_egm_review
 from orchestrator.maker import make as run_maker
 from orchestrator.checker import check as run_checker
 from orchestrator import decision_log
@@ -1165,6 +1166,55 @@ async def task_run(req: TaskRunRequest):
         return TaskRunResponse(status="timeout", error=f"Task exceeded {TASK_RUN_TIMEOUT}s timeout")
     except Exception as e:
         return TaskRunResponse(status="error", error=str(e))
+
+
+# ── EGM Goldfish Review via API ────────────────────────────────────────────
+# Elephant = the long-context caller (Muse) holding project context.
+# Goldfish = fresh `claude --print` subprocesses (see orchestrator/egm_review.py),
+# each given ONLY the spec doc + source paths, no conversation history.
+# NOTE: verbatim upstream EGM skill prompts were NOT imported (execution-risk
+# check on the upstream clone, 2026-12-04); the reviewer prompt in
+# egm_review.py is a compatible scaffold written for this repo.
+
+
+class EgmReviewRequest(BaseModel):
+    spec_path: str
+    source_paths: list[str] = []
+    reviewers: int = 3
+    cwd: str | None = None
+
+
+@app.post("/egm/review")
+async def egm_review(req: EgmReviewRequest):
+    """Run N fresh-subprocess goldfish reviewers over a spec + its sources."""
+    if not req.spec_path:
+        raise HTTPException(400, "spec_path must not be empty")
+    if req.reviewers < 1 or req.reviewers > 10:
+        raise HTTPException(400, "reviewers must be between 1 and 10")
+    repo_root = Path(__file__).parent.parent.resolve()
+    cwd_path = Path(req.cwd).resolve() if req.cwd else repo_root
+    try:
+        cwd_path.relative_to(repo_root)
+    except ValueError:
+        raise HTTPException(400, "cwd must be inside the agent-sandbox repo")
+    try:
+        result = await asyncio.wait_for(
+            asyncio.to_thread(
+                run_egm_review,
+                req.spec_path,
+                req.source_paths,
+                reviewers=req.reviewers,
+                cwd=cwd_path,
+            ),
+            timeout=600,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:
+        raise HTTPException(503, str(e))
+    except asyncio.TimeoutError:
+        raise HTTPException(504, "EGM review exceeded 600s timeout")
+    return result
 
 
 @app.get("/session/{session_id}")
